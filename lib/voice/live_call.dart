@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -10,6 +11,7 @@ import '../protocol.dart';
 import '../ui_common.dart';
 import '../workspace.dart';
 import 'live_settings.dart';
+import 'gemini_live.dart';
 
 /// User-facing Live call copy (`call.live.*`).
 class CallCopy {
@@ -143,6 +145,7 @@ class LiveCall extends ChangeNotifier {
   bool muted = false;
   DateTime? liveSince;
 
+  GeminiLive? _gemini;
   MediaStream? _microphone;
   RTCPeerConnection? _peer;
   RTCDataChannel? _channel;
@@ -187,6 +190,21 @@ class LiveCall extends ChangeNotifier {
       liveSince = null;
     });
     try {
+      // The computer selects the provider. Keep the original WebRTC path
+      // for all non-Gemini providers and for unsupported platforms.
+      if (Platform.isAndroid) {
+        Json config = {};
+        try {
+          config = await api.call('GET', '/api/config');
+        } on ApiError {
+          // Older or restricted servers can still use WebRTC.
+        }
+        if (mine != _generation) return;
+        if (field(object(config['live']), 'provider') == 'gemini') {
+          await _startGemini(api, mine);
+          return;
+        }
+      }
       final stream = await navigator.mediaDevices.getUserMedia({
         'audio': {
           'echoCancellation': true,
@@ -314,6 +332,84 @@ class LiveCall extends ChangeNotifier {
     }
   }
 
+  Future<void> _startGemini(MausApi api, int mine) async {
+    if (!await AndroidGeminiAudio.permission()) {
+      throw StateError(CallCopy.micDenied);
+    }
+    if (mine != _generation) return;
+    final result = await api.call(
+      'POST',
+      '/api/live/session',
+      body: {
+        'botId': botId,
+        'threadId': threadId,
+        'client': 'android',
+        'relays': ['gemini'],
+      },
+      timeout: const Duration(seconds: 35),
+    );
+    final call = object(result['call']);
+    final id = field(call, 'callId');
+    if (mine != _generation) {
+      if (id != null) unawaited(_endOnServer(id));
+      return;
+    }
+    _set(() => callId = id);
+    final transport = object(result['transport']);
+    if (id == null || transport == null || transport['type'] != 'gemini') {
+      throw StateError(CallCopy.relayed);
+    }
+    applyServerCall(call);
+    if (_seen != null && _seen?['callId'] == id) applyServerCall(_seen);
+    if (mine != _generation) return;
+    final gemini = GeminiLive(
+      transport: transport,
+      request: (body) => api.call(
+        'POST',
+        '/api/live/relay',
+        body: body,
+        timeout: const Duration(seconds: 25),
+      ),
+      onReady: () {
+        if (mine != _generation) return;
+        _channelOpen = true;
+        _goLiveWhenReady();
+      },
+      onHeard: (text) {
+        if (mine != _generation) return;
+        _set(
+          () => heard = text.length > _heardChars
+              ? text.substring(text.length - _heardChars)
+              : text,
+        );
+      },
+      onCaption: (text) {
+        if (mine != _generation) return;
+        _set(() {
+          caption = text.length > _captionChars
+              ? text.substring(text.length - _captionChars)
+              : text;
+          heard = '';
+        });
+      },
+      onEnded: () {
+        if (mine == _generation) unawaited(_dropped(CallCopy.dropped));
+      },
+    );
+    _gemini = gemini;
+    final output = await CallOutput.load();
+    if (mine != _generation) return;
+    await gemini.start(speaker: output == CallOutput.speaker, muted: muted);
+    if (mine != _generation) return;
+    if (phase == CallPhase.starting) {
+      _connectTimer = Timer(const Duration(seconds: 20), () {
+        if (mine == _generation && phase == CallPhase.starting) {
+          unawaited(_dropped(CallCopy.droppedNoAudio));
+        }
+      });
+    }
+  }
+
   Future<void> _applySavedOutput(int generation) async {
     try {
       final output = await CallOutput.load();
@@ -324,6 +420,10 @@ class LiveCall extends ChangeNotifier {
   }
 
   Future<void> setOutput(CallOutput output) async {
+    if (_gemini != null && !_disposed) {
+      await _gemini!.setOutput(output == CallOutput.speaker);
+      return;
+    }
     if (_disposed ||
         _peer?.connectionState !=
             RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
@@ -356,6 +456,7 @@ class LiveCall extends ChangeNotifier {
 
   void setMuted(bool value) {
     _set(() => muted = value);
+    _gemini?.setMuted(value);
     for (final track in _microphone?.getAudioTracks() ?? <MediaStreamTrack>[]) {
       track.enabled = !value;
     }
@@ -421,6 +522,7 @@ class LiveCall extends ChangeNotifier {
     if (phase != CallPhase.starting || !_serverAttached || !_channelOpen) {
       return;
     }
+    _connectTimer?.cancel();
     _set(() {
       phase = CallPhase.live;
       liveSince = DateTime.now();
@@ -508,6 +610,9 @@ class LiveCall extends ChangeNotifier {
   }
 
   Future<void> _stopCapturing() async {
+    final gemini = _gemini;
+    _gemini = null;
+    await gemini?.close();
     final microphone = _microphone;
     _microphone = null;
     if (microphone != null) await _stop(microphone);

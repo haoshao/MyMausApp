@@ -268,6 +268,7 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var permissionRequest: MethodChannel.Result? = null
     private var dartReady = false
+    private val geminiAudio by lazy { GeminiAudio(this) }
 
     override fun provideFlutterEngine(context: Context): FlutterEngine {
         val existing = sharedEngine
@@ -288,6 +289,7 @@ class MainActivity : FlutterActivity() {
         SavedFiles.register(flutterEngine, applicationContext)
         HomeStatusWidget.register(flutterEngine, applicationContext)
         Haptics.register(flutterEngine, applicationContext)
+        geminiAudio.register(flutterEngine)
         AppLocale.register(flutterEngine, applicationContext)
         AppUpdates.register(flutterEngine, applicationContext)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NOTIFICATIONS)
@@ -354,6 +356,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        geminiAudio.close()
         val app = applicationContext
         channel?.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -408,6 +411,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == GeminiAudio.MIC_PERMISSION) geminiAudio.permissionResult()
         if (requestCode == NOTIFICATION_PERMISSION) {
             permissionRequest?.success(manager.areNotificationsEnabled())
             permissionRequest = null

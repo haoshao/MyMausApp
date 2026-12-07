@@ -15,6 +15,7 @@ These parts of MyMausApp come from the public [OpenMausBot](https://github.com/m
   - `lib/voice/dictation.dart` (`DictationText`): `android/core/.../core/Dictation.kt`
   - `lib/share/share_payload.dart` (`ShareLimits`): `android/app/.../ui/SharePolicy.kt`
   - `lib/chat/cards_approval.dart`: the card layout rules from `android/core/.../core/ApprovalCard.kt`
+- **`lib/voice/gemini_live.dart`**: Gemini session and relay protocol adapted from [`src/lib/live-call-gemini.ts`](https://github.com/milind-soni/OpenMausBot/blob/e1cc6a290d024203be40f41928f5cf1ee3ba83b6/src/lib/live-call-gemini.ts) and [`src/lib/live-call-fish.ts`](https://github.com/milind-soni/OpenMausBot/blob/e1cc6a290d024203be40f41928f5cf1ee3ba83b6/src/lib/live-call-fish.ts).
 - **Tests and test tools:**
   - `test/fixtures/openmausbot_e2e_v1.json`: a subset of the public v1 encryption test vectors, from [`companion/src/e2e/vectors/v1.json` at e1cc6a2](https://github.com/milind-soni/OpenMausBot/blob/e1cc6a290d024203be40f41928f5cf1ee3ba83b6/companion/src/e2e/vectors/v1.json).
   - `test/fixtures/widget_samples.json`: the widget samples from `shared/widget-samples.ts`, normalized by the server's own widget parser.
